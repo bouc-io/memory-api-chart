@@ -1,0 +1,74 @@
+# Local environment values for memory-api-chart
+# Only include values that differ from base or are required for local
+
+# replicaCount left as 1 (default)
+
+image:
+  registry: ghcr.io/bouc-io
+  repository: application/memory/memory-api-server
+  tag: "1.0.2254680589"
+  pullPolicy: IfNotPresent
+  # tag will be managed by FluxCD, do not set here
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: memory-chart.local
+      paths:
+        - path: /
+          pathType: ImplementationSpecific
+  tls: []
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 100
+  targetCPUUtilizationPercentage: 80
+
+## Bundled PostgreSQL (postgres subchart): only the per-environment names live here, the
+## rest is in base.values.yaml. Keep them in sync with the DATABASE_URL in
+## infrastructure/external-secrets/externalsecrets/local/externalsecret-memory-db.yaml.
+postgres:
+  auth:
+    username: ps_memory
+    database: ps_memory_db
+
+environment:
+  # Environment identity for telemetry labels. ${ENVIRONMENT_ID} is substituted from the
+  # manually-created cluster-vars ConfigMap by Flux postBuild (local-config Kustomization).
+  ENVIRONMENT_ID: "${ENVIRONMENT_ID}"
+  NODE_ENV: "production"
+  PORT: 3000
+  CORS_ORIGIN: "*"
+  OLLAMA_URL: "http://ollama-chart.default.svc.cluster.local:11434"
+  EMBEDDING_MODEL: "nomic-embed-text"
+  SUMMARIZATION_MODEL: "ministral-3:3b"
+  ALLOW_SELF_SIGNED_CERTS: "true"
+  # Token verification (enforced). Audience is the resource, not the caller:
+  # the boucio-api client scope puts it in every token's `aud`. ${CLUSTER_DOMAIN}
+  # is substituted by Flux postBuild on the generated ConfigMap.
+  #
+  # JWKS is fetched IN-CLUSTER here, unlike agent/admin/portal which use the
+  # public sso host. This image is node:22-slim (glibc); those three are
+  # node:22-alpine (musl). CoreDNS rewrites `sso.*` to the ingress gateway with
+  # no `answer auto` clause, so the reply carries the REWRITTEN name instead of
+  # the name that was asked. musl and c-ares accept that; glibc validates it,
+  # discards the answer, and getaddrinfo returns ENOTFOUND. On 2026-11-06 that
+  # made every token unverifiable in this service (and only this service), so
+  # memory retrieval silently returned nothing. The in-cluster path has no
+  # rewrite, no gateway hop and no certificate, and is what memory-distiller
+  # (python:3.11-slim, also glibc) already uses.
+  # Do NOT move this back to the public URL unless the CoreDNS rule gains
+  # `answer auto` or this image moves to alpine.
+  # OIDC_ISSUER stays the PUBLIC string either way: it is what the token's `iss`
+  # carries, and it is validated independently of where the keys are fetched.
+  OIDC_ISSUER: "https://sso.${CLUSTER_DOMAIN}/realms/users"
+  OIDC_JWKS_URL: "http://keycloak-release-http.keycloak.svc.cluster.local/realms/users/protocol/openid-connect/certs"
+  OIDC_AUDIENCES: "boucio-api"
+  ADMIN_API_URL: "http://admin-api-chart.default.svc.cluster.local:80"
